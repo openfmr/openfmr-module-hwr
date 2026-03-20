@@ -1,0 +1,72 @@
+# =============================================================================
+# HAPI FHIR Server — Spring Boot Configuration
+# =============================================================================
+# This file configures the HAPI FHIR server for the Health Worker Registry
+# (HWR) module. It connects to the hwr-postgres service and enables basic
+# resource validation.
+# =============================================================================
+
+spring:
+  datasource:
+    url: "jdbc:postgresql://hwr-postgres:5432/hwr_hapi"
+    username: hwr_admin
+    password: hwr_secret
+    driverClassName: org.postgresql.Driver
+  jpa:
+    properties:
+      hibernate.dialect: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgresDialect
+      hibernate.format_sql: false
+      hibernate.show_sql: false
+      hibernate.hbm2ddl.auto: update
+      hibernate.jdbc.batch_size: 20
+      hibernate.cache.use_query_cache: false
+      hibernate.cache.use_second_level_cache: false
+      hibernate.cache.use_structured_entries: false
+      hibernate.cache.use_minimal_puts: false
+
+hapi:
+  fhir:
+    # -------------------------------------------------------------------------
+    # FHIR Version: R4 (the standard for OpenFMR)
+    # -------------------------------------------------------------------------
+    fhir_version: R4
+
+    # -------------------------------------------------------------------------
+    # Server Name & Metadata
+    # -------------------------------------------------------------------------
+    server_name: "OpenFMR Health Worker Registry (HWR)"
+    server_address: "http://hwr-fhir-server:8080/fhir"
+
+    # -------------------------------------------------------------------------
+    # Validation: Enforce basic FHIR resource structure validation
+    # -------------------------------------------------------------------------
+    validation:
+      requests_enabled: true
+      responses_enabled: false
+
+    # -------------------------------------------------------------------------
+    # Narrative Generation: Use default built-in narratives
+    # -------------------------------------------------------------------------
+    narrative_enabled: true
+
+    # -------------------------------------------------------------------------
+    # Allow External References: Disabled for data integrity
+    # -------------------------------------------------------------------------
+    allow_external_references: false
+    allow_multiple_delete: false
+
+    # -------------------------------------------------------------------------
+    # Paging: Default page sizes for search results
+    # -------------------------------------------------------------------------
+    default_page_size: 20
+    max_page_size: 200
+
+    # -------------------------------------------------------------------------
+    # Bulk Export: Disabled for this module
+    # -------------------------------------------------------------------------
+    bulk_export_enabled: false
+
+    # -------------------------------------------------------------------------
+    # OpenAPI / Swagger: Enabled for development convenience
+    # -------------------------------------------------------------------------
+    openapi_enabled: true

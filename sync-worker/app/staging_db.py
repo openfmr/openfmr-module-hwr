@@ -1,0 +1,173 @@
+"""
+=============================================================================
+ OpenFMR HWR Sync Worker — Staging Database Client
+=============================================================================
+ Async helper functions for the ``hwr-staging-postgres`` database.
+
+ Responsibilities:
+   • Initialise a connection pool on application startup.
+   • Ensure the ``worker_conflicts`` table exists.
+   • Insert new conflict records when the sync worker detects a
+     divergence between the incoming and local resource states.
+=============================================================================
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from typing import Any, Optional
+
+import asyncpg
+
+logger = logging.getLogger("hwr.staging_db")
+
+# ---------------------------------------------------------------------------
+# Module-level connection pool (initialised at app startup)
+# ---------------------------------------------------------------------------
+_pool: Optional[asyncpg.Pool] = None
+
+
+# =============================================================================
+# Pool Lifecycle
+# =============================================================================
+async def init_pool() -> asyncpg.Pool:
+    """
+    Create (or return the existing) asyncpg connection pool using
+    environment variables provided by Docker Compose.
+
+    Environment Variables
+    ---------------------
+    STAGING_DB_HOST     : Hostname of the staging Postgres container.
+    STAGING_DB_PORT     : Port (default ``5432``).
+    STAGING_DB_NAME     : Database name.
+    STAGING_DB_USER     : Database user.
+    STAGING_DB_PASSWORD : Database password.
+
+    Returns
+    -------
+    asyncpg.Pool
+        The initialised connection pool.
+    """
+    global _pool  # noqa: PLW0603
+
+    if _pool is not None:
+        return _pool
+
+    dsn = (
+        f"postgresql://{os.getenv('STAGING_DB_USER', 'staging_admin')}"
+        f":{os.getenv('STAGING_DB_PASSWORD', 'staging_secret')}"
+        f"@{os.getenv('STAGING_DB_HOST', 'hwr-staging-postgres')}"
+        f":{os.getenv('STAGING_DB_PORT', '5432')}"
+        f"/{os.getenv('STAGING_DB_NAME', 'hwr_staging')}"
+    )
+
+    logger.info("Connecting to staging database at %s", dsn.split("@")[-1])
+    _pool = await asyncpg.create_pool(dsn=dsn, min_size=2, max_size=10)
+    logger.info("Staging database connection pool created.")
+    return _pool
+
+
+async def close_pool() -> None:
+    """Gracefully close the connection pool (called on app shutdown)."""
+    global _pool  # noqa: PLW0603
+    if _pool:
+        await _pool.close()
+        _pool = None
+        logger.info("Staging database connection pool closed.")
+
+
+# =============================================================================
+# Table Initialisation
+# =============================================================================
+async def ensure_table() -> None:
+    """
+    Create the ``worker_conflicts`` table if it does not already exist.
+
+    Columns
+    -------
+    conflict_id        : UUID primary key.
+    resource_type      : 'Practitioner' or 'PractitionerRole'.
+    identifier_system  : System URI of the primary professional identifier.
+    identifier_value   : Value of the primary professional identifier.
+    status             : 'pending', 'resolved', or 'rejected'.
+    local_state_json   : JSONB snapshot of the local FHIR resource.
+    incoming_state_json: JSONB snapshot of the incoming FHIR resource.
+    created_at         : Timestamp of conflict detection.
+    """
+    pool = await init_pool()
+
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS worker_conflicts (
+                conflict_id         UUID PRIMARY KEY,
+                resource_type       VARCHAR(64)  NOT NULL,
+                identifier_system   TEXT         NOT NULL,
+                identifier_value    TEXT         NOT NULL,
+                status              VARCHAR(20)  NOT NULL DEFAULT 'pending',
+                local_state_json    JSONB        NOT NULL,
+                incoming_state_json JSONB        NOT NULL,
+                created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+            );
+            """
+        )
+    logger.info("Ensured 'worker_conflicts' table exists.")
+
+
+# =============================================================================
+# Conflict Insertion
+# =============================================================================
+async def insert_conflict(
+    conflict_id: str,
+    resource_type: str,
+    identifier_system: str,
+    identifier_value: str,
+    local_state: dict[str, Any],
+    incoming_state: dict[str, Any],
+) -> None:
+    """
+    Insert a new conflict record into the ``worker_conflicts`` table.
+
+    Parameters
+    ----------
+    conflict_id : str
+        Unique UUID for this conflict (pre-generated by the caller).
+    resource_type : str
+        The FHIR resource type (``Practitioner`` or ``PractitionerRole``).
+    identifier_system : str
+        System URI of the professional identifier that matched.
+    identifier_value : str
+        Value of the professional identifier that matched.
+    local_state : dict
+        The resource JSON as it currently exists on the local FHIR server.
+    incoming_state : dict
+        The resource JSON as received from the external Master Registry.
+    """
+    pool = await init_pool()
+
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO worker_conflicts
+                (conflict_id, resource_type, identifier_system,
+                 identifier_value, status, local_state_json,
+                 incoming_state_json)
+            VALUES ($1, $2, $3, $4, 'pending', $5::jsonb, $6::jsonb)
+            ON CONFLICT (conflict_id) DO NOTHING;
+            """,
+            conflict_id,
+            resource_type,
+            identifier_system,
+            identifier_value,
+            json.dumps(local_state),
+            json.dumps(incoming_state),
+        )
+    logger.info(
+        "Inserted conflict %s for %s|%s (%s)",
+        conflict_id,
+        identifier_system,
+        identifier_value,
+        resource_type,
+    )

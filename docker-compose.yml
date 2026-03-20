@@ -1,0 +1,122 @@
+# =============================================================================
+# OpenFMR Module: Health Worker Registry (HWR)
+# =============================================================================
+# This Docker Compose file defines the services for the HWR module.
+# It connects to the shared OpenFMR network and does NOT create its own.
+#
+# Services:
+#   1. hwr-postgres        - Database backend for the HAPI FHIR server.
+#   2. hwr-fhir-server     - HAPI FHIR R4 server (the local worker registry).
+#   3. hwr-staging-postgres - Isolated DB for quarantining data conflicts.
+#   4. hwr-sync-worker     - FastAPI service that handles webhook-driven sync.
+# =============================================================================
+
+version: "3.9"
+
+services:
+  # ---------------------------------------------------------------------------
+  # Service 1: HAPI FHIR Database
+  # ---------------------------------------------------------------------------
+  # PostgreSQL instance dedicated to the HAPI FHIR server. Stores all
+  # Practitioner and PractitionerRole resources for the local registry.
+  # ---------------------------------------------------------------------------
+  hwr-postgres:
+    image: postgres:15
+    container_name: hwr-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${HWR_FHIR_DB_NAME:-hwr_hapi}
+      POSTGRES_USER: ${HWR_FHIR_DB_USER:-hwr_admin}
+      POSTGRES_PASSWORD: ${HWR_FHIR_DB_PASSWORD:-hwr_secret}
+    volumes:
+      - hwr-postgres-data:/var/lib/postgresql/data
+    networks:
+      - openfmr_global_net
+
+  # ---------------------------------------------------------------------------
+  # Service 2: HAPI FHIR Server (Local Health Worker Registry)
+  # ---------------------------------------------------------------------------
+  # The authoritative local FHIR server for Practitioner and PractitionerRole
+  # resources. Configured via a mounted Spring Boot YAML file.
+  # ---------------------------------------------------------------------------
+  hwr-fhir-server:
+    image: hapiproject/hapi:latest
+    container_name: hwr-fhir-server
+    restart: unless-stopped
+    depends_on:
+      - hwr-postgres
+    ports:
+      - "8084:8080"
+    environment:
+      spring.config.location: "file:///app/config/application.yaml"
+    volumes:
+      - ./config/hapi-application.yaml:/app/config/application.yaml:ro
+    networks:
+      - openfmr_global_net
+
+  # ---------------------------------------------------------------------------
+  # Service 3: Staging / Conflict Quarantine Database
+  # ---------------------------------------------------------------------------
+  # A separate PostgreSQL instance used exclusively by the sync-worker to
+  # quarantine incoming data that conflicts with locally-modified records.
+  # A Data Steward reviews these conflicts via the Admin UI.
+  # ---------------------------------------------------------------------------
+  hwr-staging-postgres:
+    image: postgres:15
+    container_name: hwr-staging-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${HWR_STAGING_DB_NAME:-hwr_staging}
+      POSTGRES_USER: ${HWR_STAGING_DB_USER:-staging_admin}
+      POSTGRES_PASSWORD: ${HWR_STAGING_DB_PASSWORD:-staging_secret}
+    volumes:
+      - hwr-staging-data:/var/lib/postgresql/data
+    networks:
+      - openfmr_global_net
+
+  # ---------------------------------------------------------------------------
+  # Service 4: Sync Worker (FastAPI Webhook Receiver)
+  # ---------------------------------------------------------------------------
+  # This microservice listens for incoming push notifications from the
+  # External Master Worker Registry. It compares the incoming Practitioner/
+  # PractitionerRole state against the local FHIR server and either creates
+  # the resource or quarantines the conflict for manual review.
+  # ---------------------------------------------------------------------------
+  hwr-sync-worker:
+    build:
+      context: ./sync-worker
+    container_name: hwr-sync-worker
+    restart: unless-stopped
+    depends_on:
+      - hwr-fhir-server
+      - hwr-staging-postgres
+    ports:
+      - "8085:8000"
+    environment:
+      # -- Local FHIR Server Connection --
+      LOCAL_FHIR_URL: ${LOCAL_FHIR_URL:-http://hwr-fhir-server:8080/fhir}
+      # -- Staging Database Connection --
+      STAGING_DB_HOST: ${HWR_STAGING_DB_HOST:-hwr-staging-postgres}
+      STAGING_DB_PORT: ${HWR_STAGING_DB_PORT:-5432}
+      STAGING_DB_NAME: ${HWR_STAGING_DB_NAME:-hwr_staging}
+      STAGING_DB_USER: ${HWR_STAGING_DB_USER:-staging_admin}
+      STAGING_DB_PASSWORD: ${HWR_STAGING_DB_PASSWORD:-staging_secret}
+    networks:
+      - openfmr_global_net
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  hwr-postgres-data:
+  hwr-staging-data:
+
+# =============================================================================
+# Networks
+# =============================================================================
+# This module does NOT create its own network. It attaches to the shared
+# OpenFMR global network that is created and managed by openfmr-core.
+# =============================================================================
+networks:
+  openfmr_global_net:
+    external: true
