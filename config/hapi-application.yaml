@@ -42,6 +42,16 @@ hapi:
     server_name: "OpenFMR Health Worker Registry (HWR)"
     server_address: "http://hwr-fhir-server:8080/fhir"
 
+    tester:
+      home:
+        name: OpenFMR HWR
+        server_address: "http://hwr-fhir-server:8080/fhir"
+        fhir_version: R4
+    cors:
+      allow_Credentials: true
+      allowed_origin:
+        - "*"
+
     # -------------------------------------------------------------------------
     # Validation: Enforce basic FHIR resource structure validation
     # -------------------------------------------------------------------------
