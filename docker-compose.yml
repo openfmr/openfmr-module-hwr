@@ -40,14 +40,15 @@ services:
   # resources. Configured via a mounted Spring Boot YAML file.
   # ---------------------------------------------------------------------------
   hwr-fhir-server:
-    image: hapiproject/hapi:latest
+    image: hapiproject/hapi:v6.10.1
     container_name: hwr-fhir-server
     restart: unless-stopped
     depends_on:
       - hwr-postgres
     ports:
-      - "8084:8080"
+      - "8091:8080"
     environment:
+      JAVA_OPTS: "-Xms256m -Xmx512m"
       spring.config.location: "file:///app/config/application.yaml"
     volumes:
       - ./config/hapi-application.yaml:/app/config/application.yaml:ro
@@ -91,7 +92,7 @@ services:
       - hwr-fhir-server
       - hwr-staging-postgres
     ports:
-      - "8085:8000"
+      - "8092:8000"
     environment:
       # -- Local FHIR Server Connection --
       LOCAL_FHIR_URL: ${LOCAL_FHIR_URL:-http://hwr-fhir-server:8080/fhir}

@@ -7,14 +7,19 @@
 # =============================================================================
 
 spring:
+  main:
+    allow-circular-references: true
   datasource:
     url: "jdbc:postgresql://hwr-postgres:5432/hwr_hapi"
     username: hwr_admin
     password: hwr_secret
     driverClassName: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 2
   jpa:
     properties:
-      hibernate.dialect: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgresDialect
+      hibernate.dialect: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgres94Dialect
       hibernate.format_sql: false
       hibernate.show_sql: false
       hibernate.hbm2ddl.auto: update
